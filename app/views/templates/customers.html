@@ -145,6 +145,7 @@
     <div style="margin-top:25px;padding:18px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;">
         <h3 style="margin-top:0;">Link Channel Identity to Customer</h3>
         <form action="{{ url_for('admin.link_customer_identity') }}" method="post" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="number" name="customer_id" placeholder="Customer ID" required style="padding:8px;width:130px;">
             <select name="channel" required style="padding:8px;">
                 <option value="whatsapp">WhatsApp</option>

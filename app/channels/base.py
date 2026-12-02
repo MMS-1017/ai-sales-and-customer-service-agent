@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 from flask import Request
 from pydantic import BaseModel, Field
+import requests
 
 from app.schemas import UnifiedAgentResponse, UnifiedAttachment, UnifiedIncomingMessage, UnifiedOutboundMessage
 
@@ -89,6 +92,85 @@ def split_text_chunks(text: str, max_length: int | None) -> list[str]:
     return chunks
 
 
+def bounded_http_get(url: str, *, headers: dict[str, str] | None = None, timeout: int = 30,
+                    max_bytes: int = 25 * 1024 * 1024, session: requests.Session | None = None
+                    ) -> tuple[bytes, str]:
+
+    """Fetch a remote HTTP(S) resource with scheme validation and strict byte-size enforcement."""
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("Unsupported or invalid media URL.")
+
+    client = session or requests
+    with client.get(url, headers=headers, timeout=timeout, stream=True) as res:
+        res.raise_for_status()
+        content_length = res.headers.get("Content-Length")
+        if content_length:
+            try:
+                if int(content_length) > max_bytes:
+                    raise ValueError(f"Remote media exceeds maximum allowed size ({max_bytes} bytes).")
+            except ValueError as exc:
+                if "exceeds" in str(exc):
+                    raise
+
+        chunks: list[bytes] = []
+        total = 0
+        for chunk in res.iter_content(chunk_size=65536):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"Remote media exceeds maximum allowed size ({max_bytes} bytes).")
+            chunks.append(chunk)
+
+        content_type = res.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        return b"".join(chunks), content_type
+
+
+def deliver_chunked_text(outbound: UnifiedOutboundMessage, *, max_length: int | None,
+                        provider_label: str, send_chunk: Callable[[int, str], Any],
+                        extract_message_id: Callable[[dict[str, Any]], Any]
+                        ) -> ChannelDeliveryResult:
+    
+    """Shared outbound chunking and provider error mapping for asynchronous channel adapters."""
+    text_to_send = (outbound.text or "").strip()
+    if not text_to_send and outbound.attachments:
+        urls = [att.url for att in outbound.attachments if att.url]
+        text_to_send = "\n".join(urls) if urls else "[Media attachment]"
+
+    chunks = split_text_chunks(text_to_send, max_length)
+    if not chunks:
+        return ChannelDeliveryResult(success=True, chunks_sent=0, delivery_status="skipped")
+
+    last_response: dict[str, Any] = {}
+    try:
+        for idx, chunk in enumerate(chunks):
+            res = send_chunk(idx, chunk)
+            if isinstance(res, dict):
+                last_response = res
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else None
+        retryable = status is None or status >= 500 or status == 429
+        raise ChannelDeliveryError(
+            f"{provider_label} send failed (status={status}): {exc}",
+            retryable=retryable,
+            status_code=status,
+        ) from exc
+    except requests.RequestException as exc:
+        raise ChannelDeliveryError(f"{provider_label} network error: {exc}", retryable=True) from exc
+    except Exception as exc:
+        raise ChannelDeliveryError(f"{provider_label} unexpected error: {exc}", retryable=False) from exc
+
+    ext_id = extract_message_id(last_response)
+    return ChannelDeliveryResult(
+        success=True,
+        external_message_id=str(ext_id) if ext_id else None,
+        chunks_sent=len(chunks),
+        delivery_status="sent",
+        metadata={"provider_response": last_response},
+    )
+
+
 class ChannelAdapter(ABC):
     """Common interface every messaging channel adapter must implement."""
 
@@ -111,23 +193,17 @@ class ChannelAdapter(ABC):
         """
 
     @abstractmethod
-    def download_attachment(
-        self,
-        attachment: UnifiedAttachment,
-        message: UnifiedIncomingMessage,
-    ) -> DownloadedMedia:
+    def download_attachment(self, attachment: UnifiedAttachment,
+                            message: UnifiedIncomingMessage) -> DownloadedMedia:
         """Retrieve raw bytes + metadata for a normalized attachment."""
 
     @abstractmethod
     def send_message(self, outbound: UnifiedOutboundMessage) -> ChannelDeliveryResult:
         """Deliver an outbound response through the channel provider."""
 
-    def format_http_response(
-        self,
-        results: list[UnifiedAgentResponse],
-        *,
-        ignored_reason: str | None = None,
-    ) -> tuple[Any, int]:
+    def format_http_response(self, results: list[UnifiedAgentResponse], *,
+                             ignored_reason: str | None = None) -> tuple[Any, int]:
+        
         """Build the HTTP response tuple `(body, status_code)` for this channel's endpoint."""
         if ignored_reason:
             return {"status": "ignored", "reason": ignored_reason}, 200

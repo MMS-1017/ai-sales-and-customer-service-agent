@@ -1,4 +1,7 @@
 from functools import lru_cache
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class EmbeddingService:
@@ -18,5 +21,5 @@ class EmbeddingService:
 
 @lru_cache(maxsize=4)
 def get_embedding_service(model_name: str) -> EmbeddingService:
-    print(f"Initializing embedding model: {model_name}")
+    logger.info("Initializing embedding model: %s", model_name)
     return EmbeddingService(model_name)

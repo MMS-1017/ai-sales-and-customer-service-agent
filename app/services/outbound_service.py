@@ -2,14 +2,11 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import TYPE_CHECKING
 
 from app.models import Conversation
 from app.schemas import UnifiedOutboundMessage
 from app.services.conversation_service import ConversationService
-
-if TYPE_CHECKING:
-    from app.channels import ChannelDeliveryResult, ChannelRegistry
+from app.channels import ChannelDeliveryError, ChannelDeliveryResult, get_channel_registry, ChannelRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -18,17 +15,9 @@ class OutboundMessagingService:
     """Delivers agent responses through the target ChannelAdapter with idempotency and retries."""
 
     @classmethod
-    def send(
-        cls,
-        outbound: UnifiedOutboundMessage,
-        *,
-        conversation: Conversation | None = None,
-        registry: ChannelRegistry | None = None,
-        max_retries: int = 2,
-        retry_backoff_base: float = 0.25,
-        role: str = "assistant",
-    ) -> ChannelDeliveryResult:
-        from app.channels import ChannelDeliveryError, ChannelDeliveryResult, get_channel_registry
+    def send(cls, outbound: UnifiedOutboundMessage, *, conversation: Conversation | None = None,
+            registry: ChannelRegistry | None = None, max_retries: int = 2,
+            retry_backoff_base: float = 0.25, role: str = "assistant") -> ChannelDeliveryResult:
 
         adapter = (registry or get_channel_registry()).get(outbound.channel)
 

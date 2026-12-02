@@ -16,18 +16,21 @@ class MediaFile(db.Model):
     mime_type = db.Column(db.String(100), nullable=False)
     source = db.Column(db.String(30), nullable=False) 
 
-    customer_id = db.Column(db.Integer, 
-                            db.ForeignKey("customers.id"), 
-                            nullable=False, 
-                            index=True
-                    )
-    created_at = db.Column(db.DateTime(timezone=True),
-                            default=lambda: datetime.now(timezone.utc),
-                            nullable=False
-                    )
-    customer = db.relationship("Customer", 
-                                backref=db.backref("media_files", lazy=True)
-                            )
+    customer_id = db.Column(
+        db.Integer, 
+        db.ForeignKey("customers.id"), 
+        nullable=False, 
+        index=True
+    )
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )
+    customer = db.relationship(
+        "Customer", 
+        backref=db.backref("media_files", lazy=True)
+    )
 
     def __repr__(self):
         return f"<MediaFile {self.id}: {self.file_name}>"

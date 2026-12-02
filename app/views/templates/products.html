@@ -152,6 +152,7 @@
 
         <form method="POST"
               action="{{ url_for('admin.create_product') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
             <div class="form-grid">
 
@@ -265,6 +266,7 @@
                                 product_id=product.id
                             ) }}"
                         >
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button
                                 type="submit"
                                 class="action-button deactivate-button"
@@ -294,6 +296,7 @@
                             product_id=product.id
                         ) }}"
                     >
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
                         <input
                             type="text"

@@ -5,23 +5,21 @@ import logging
 import mimetypes
 from typing import Any
 
-from flask import Request, current_app
+from flask import Request
 from pydantic import BaseModel, ConfigDict, Field
-import requests
 
 from app.channels.base import (
     ChannelAdapter,
     ChannelAuthError,
-    ChannelDeliveryError,
     ChannelDeliveryResult,
     ChannelValidationError,
     DownloadedMedia,
-    split_text_chunks,
+    deliver_chunked_text,
 )
+from app.config import get_config
 from app.schemas import (
     ChannelType,
     MediaType,
-    UnifiedAgentResponse,
     UnifiedAttachment,
     UnifiedIncomingMessage,
     UnifiedOutboundMessage,
@@ -155,16 +153,20 @@ class WhatsAppAdapter(ChannelAdapter):
     strict_media_validation = False
 
     def verify_webhook(self, req: Request) -> None:
-        expected_secret = current_app.config.get("WAHA_WEBHOOK_SECRET") or ""
-        secret_received = req.headers.get("X-Webhook-Secret") or req.args.get("secret") or ""
+        expected_secret = get_config("WAHA_WEBHOOK_SECRET") or ""
+        header_secret = req.headers.get("X-Webhook-Secret")
+        query_secret = req.args.get("secret")
+        if not header_secret and query_secret:
+            logger.warning("WAHA webhook secret passed via query parameter; prefer X-Webhook-Secret header.")
+        secret_received = header_secret or query_secret or ""
 
         if expected_secret:
             if not hmac.compare_digest(str(secret_received), str(expected_secret)):
                 raise ChannelAuthError("Unauthorized webhook", status_code=401)
             return
 
-        require_secret = current_app.config.get("REQUIRE_WEBHOOK_SECRETS", False)
-        if require_secret and not current_app.config.get("TESTING"):
+        require_secret = get_config("REQUIRE_WEBHOOK_SECRETS", False)
+        if require_secret and not get_config("TESTING", False):
             raise ChannelAuthError("WAHA_WEBHOOK_SECRET is required", status_code=401)
 
     def parse_payload_dict(self, data: dict[str, Any]) -> tuple[list[UnifiedIncomingMessage], str | None]:
@@ -247,40 +249,14 @@ class WhatsAppAdapter(ChannelAdapter):
         return DownloadedMedia(content=content, mime_type=clean_mime, file_name=file_name)
 
     def send_message(self, outbound: UnifiedOutboundMessage) -> ChannelDeliveryResult:
-        text_to_send = (outbound.text or "").strip()
-        if not text_to_send and outbound.attachments:
-            urls = [att.url for att in outbound.attachments if att.url]
-            text_to_send = "\n".join(urls) if urls else "[Media attachment]"
-
-        chunks = split_text_chunks(text_to_send, self.max_text_length)
-        if not chunks:
-            return ChannelDeliveryResult(success=True, chunks_sent=0, delivery_status="skipped")
-
-        last_provider_response: dict[str, Any] = {}
-        try:
-            for idx, chunk in enumerate(chunks):
-                reply_to = outbound.reply_to_external_message_id if idx == 0 else None
-                res = WahaService.send_text(outbound.recipient_id, chunk, reply_to=reply_to)
-                if isinstance(res, dict):
-                    last_provider_response = res
-        except requests.HTTPError as exc:
-            status = exc.response.status_code if exc.response is not None else None
-            retryable = status is None or status >= 500 or status == 429
-            raise ChannelDeliveryError(
-                f"WAHA send failed (status={status}): {exc}",
-                retryable=retryable,
-                status_code=status,
-            ) from exc
-        except requests.RequestException as exc:
-            raise ChannelDeliveryError(f"WAHA network error: {exc}", retryable=True) from exc
-        except Exception as exc:
-            raise ChannelDeliveryError(f"WAHA unexpected error: {exc}", retryable=False) from exc
-
-        ext_id = last_provider_response.get("id") or last_provider_response.get("key", {}).get("id")
-        return ChannelDeliveryResult(
-            success=True,
-            external_message_id=str(ext_id) if ext_id else None,
-            chunks_sent=len(chunks),
-            delivery_status="sent",
-            metadata={"provider_response": last_provider_response},
+        return deliver_chunked_text(
+            outbound,
+            max_length=self.max_text_length,
+            provider_label="WAHA",
+            send_chunk=lambda idx, chunk: WahaService.send_text(
+                outbound.recipient_id,
+                chunk,
+                reply_to=outbound.reply_to_external_message_id if idx == 0 else None,
+            ),
+            extract_message_id=lambda resp: resp.get("id") or (resp.get("key") or {}).get("id"),
         )

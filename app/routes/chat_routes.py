@@ -9,11 +9,13 @@ chat_bp = Blueprint("chat", __name__)
 
 @chat_bp.get("/chat")
 def chat_page():
+    """Render the customer web chat page."""
     return render_template("chat.html")
 
 
 @chat_bp.post("/api/chat")
 def chat():
+    """Handle inbound web chat messages through the omnichannel dispatcher."""
     return handle_channel_request(ChannelType.WEB_CHAT.value, request)
 
 
@@ -22,7 +24,11 @@ def poll_web_chat_messages():
     """Return live admin replies for an active Website Chat conversation."""
     conversation_id = (request.args.get("conversation_id") or "").strip()
     if not conversation_id:
-        return jsonify({"success": True, "response_mode": "agent", "messages": []})
+        return jsonify({
+            "success": True, 
+            "response_mode": "agent", 
+            "messages": []}
+        )
 
     try:
         after_id = int(request.args.get("after_id") or 0)

@@ -1,6 +1,7 @@
 from typing import TypedDict
 
-class AgentState(TypedDict, total=False):
+class AgentState(TypedDict, total=False): # All keys are optional
+
     messages: list
     intent: str
     customer_id: int | None

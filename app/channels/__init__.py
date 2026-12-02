@@ -6,6 +6,8 @@ from app.channels.base import (
     ChannelError,
     ChannelValidationError,
     DownloadedMedia,
+    bounded_http_get,
+    deliver_chunked_text,
     split_text_chunks,
 )
 from app.channels.messenger_adapter import MessengerAdapter
@@ -21,6 +23,8 @@ __all__ = [
     "ChannelDeliveryError",
     "ChannelDeliveryResult",
     "DownloadedMedia",
+    "bounded_http_get",
+    "deliver_chunked_text",
     "split_text_chunks",
     "ChannelRegistry",
     "ChannelNotRegisteredError",

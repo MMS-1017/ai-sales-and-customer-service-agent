@@ -64,11 +64,9 @@ class CustomerIdentityService:
     """Manages unified internal Customer resolution and cross-channel identity linking."""
 
     @staticmethod
-    def find_identity(
-        channel: str,
-        external_user_id: str,
-        channel_account_id: str = "",
-    ) -> CustomerChannelIdentity | None:
+    def find_identity(channel: str, external_user_id: str, channel_account_id: str = ""
+                    ) -> CustomerChannelIdentity | None:
+
         norm_channel = normalize_channel_name(channel)
         account = (channel_account_id or "").strip()
         ext_id = external_user_id.strip()
@@ -92,11 +90,16 @@ class CustomerIdentityService:
         return None
 
     @classmethod
-    def resolve_or_create_customer(
-        cls,
-        incoming: UnifiedIncomingMessage,
-    ) -> tuple[Customer, CustomerChannelIdentity | None]:
-        """Resolve an existing Customer safely or create one without unreliable auto-merging."""
+    def resolve_or_create_customer(cls, incoming: UnifiedIncomingMessage,
+                                  ) -> tuple[Customer, CustomerChannelIdentity | None]:
+        """Resolve an existing Customer safely or create one without unreliable auto-merging.
+            Steps: 
+            1. Check if a Customer ID already exists.
+            2. Search for the customer ID associated with the channel.
+            3. Search for an existing customer using their email address.
+            4. If none exists, create a new customer.
+            5. Create a CustomerChannelIdentity to link the account to the customer."""
+
         norm_channel = normalize_channel_name(incoming.channel)
         account = (incoming.channel_account_id or "").strip()
         ext_id = incoming.external_user_id.strip()
@@ -182,15 +185,8 @@ class CustomerIdentityService:
             raise
 
     @classmethod
-    def _create_identity_safe(
-        cls,
-        *,
-        customer_id: int,
-        channel: str,
-        channel_account_id: str,
-        external_user_id: str,
-        display_name: str | None = None,
-    ) -> CustomerChannelIdentity:
+    def _create_identity_safe(cls, *, customer_id: int, channel: str, channel_account_id: str,
+                            external_user_id: str, display_name: str | None = None) -> CustomerChannelIdentity:
         try:
             identity = CustomerChannelIdentity(
                 customer_id=customer_id,
@@ -211,18 +207,11 @@ class CustomerIdentityService:
             raise
 
     @classmethod
-    def link_identity(
-        cls,
-        *,
-        customer_id: int,
-        channel: str,
-        external_user_id: str,
-        channel_account_id: str = "",
-        display_name: str | None = None,
-        verified: bool = True,
-        force_reassign: bool = False,
-        metadata: dict | None = None,
-    ) -> CustomerChannelIdentity:
+    def link_identity(cls, *, customer_id: int, channel: str, external_user_id: str,
+                     channel_account_id: str = "", display_name: str | None = None, 
+                     verified: bool = True, force_reassign: bool = False,
+                     metadata: dict | None = None) -> CustomerChannelIdentity:
+                     
         """Explicitly associate a verified channel identity with an existing internal Customer."""
         customer = db.session.get(Customer, customer_id)
         if not customer:

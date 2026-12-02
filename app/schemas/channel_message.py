@@ -247,6 +247,22 @@ class UnifiedMediaRecord(BaseModel):
     raw_url: str
 
 
+STOCK_SENSITIVE_FIELDS = frozenset({"stock_quantity", "available_quantity", "remaining_stock"})
+
+
+def sanitize_tool_result(value: Any) -> Any:
+    """Recursively strip internal inventory counts before exposing tool results to LLMs or clients."""
+    if isinstance(value, dict):
+        return {
+            k: sanitize_tool_result(v)
+            for k, v in value.items()
+            if k not in STOCK_SENSITIVE_FIELDS
+        }
+    if isinstance(value, list):
+        return [sanitize_tool_result(item) for item in value]
+    return value
+
+
 class UnifiedAgentResponse(BaseModel):
     """Normalized pipeline result returned after handling a UnifiedIncomingMessage."""
 
@@ -272,7 +288,7 @@ class UnifiedAgentResponse(BaseModel):
             "customer_id": self.customer_id,
             "response": self.response,
             "intent": self.intent,
-            "tool_result": self.tool_result,
+            "tool_result": sanitize_tool_result(self.tool_result),
             "delivery_status": self.delivery_status,
         }
         if self.media_records:

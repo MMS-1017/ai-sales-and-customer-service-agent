@@ -8,8 +8,8 @@ import pytest
 
 from app import create_app
 from app.channels import ChannelValidationError, MessengerAdapter, WebChatAdapter, WhatsAppAdapter
-from app.controllers.facebook_controller import webhook_deduplicator as fb_dedup
-from app.controllers.whatsapp_controller import webhook_deduplicator as wa_dedup
+from app.routes.facebook_routes import webhook_deduplicator as fb_dedup
+from app.routes.whatsapp_routes import webhook_deduplicator as wa_dedup
 from app.extensions import db
 from app.models import Customer
 from app.schemas import (

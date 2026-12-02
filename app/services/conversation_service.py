@@ -73,15 +73,14 @@ class ConversationService:
         return ext_conv_id
 
     @classmethod
-    def resolve_or_create_conversation(
-        cls,
-        *,
-        customer_id: int,
-        channel: str,
-        external_conversation_id: str,
-        channel_account_id: str = "",
-        metadata: dict | None = None,
-    ) -> Conversation:
+    def resolve_or_create_conversation(cls, *, customer_id: int, channel: str,
+                                       external_conversation_id: str, channel_account_id: str = "",
+                                       metadata: dict | None = None) -> Conversation:
+        """You are searching for an existing conversation using: 
+        - Channel
+        - Channel Account ID
+        - External Conversation ID"""
+
         norm_channel = normalize_channel_name(channel)
         account = (channel_account_id or "").strip()
         ext_conv_id = external_conversation_id.strip()
@@ -125,12 +124,9 @@ class ConversationService:
             raise
 
     @staticmethod
-    def has_processed_external_message(
-        *,
-        channel: str,
-        channel_account_id: str = "",
-        external_message_id: str | None = None,
-    ) -> bool:
+    def has_processed_external_message(*, channel: str, channel_account_id: str = "",
+                                        external_message_id: str | None = None) -> bool:
+        """"Check if an inbound message with the given external_message_id has already been persisted."""
         if not external_message_id:
             return False
         norm_channel = normalize_channel_name(channel)
@@ -148,15 +144,10 @@ class ConversationService:
         return found is not None
 
     @staticmethod
-    def record_inbound_message(
-        *,
-        conversation: Conversation,
-        incoming: UnifiedIncomingMessage,
-        full_content: str,
-        media_records: list[UnifiedMediaRecord] | None = None,
-        attachments: list[UnifiedAttachment] | None = None,
-    ) -> Message:
-        """Persist an inbound customer message and its attachments atomically."""
+    def record_inbound_message(*, conversation: Conversation, incoming: UnifiedIncomingMessage,
+                        full_content: str, media_records: list[UnifiedMediaRecord] | None = None,
+                        attachments: list[UnifiedAttachment] | None = None) -> Message:
+        """Persist an inbound customer message and its attachments in DB."""
         media_records = media_records or []
         attachments = attachments or []
 
@@ -206,16 +197,11 @@ class ConversationService:
             raise
 
     @staticmethod
-    def record_outbound_message(
-        *,
-        conversation: Conversation,
-        outbound: UnifiedOutboundMessage,
-        delivery_status: str = "pending",
-        external_message_id: str | None = None,
-        metadata: dict | None = None,
-        role: str = "assistant",
-    ) -> Message:
-        """Persist an outbound agent or admin message record."""
+    def record_outbound_message(*, conversation: Conversation, outbound: UnifiedOutboundMessage,
+                                delivery_status: str = "pending", 
+                                external_message_id: str | None = None,
+                                metadata: dict | None = None, role: str = "assistant") -> Message:
+        """Persist an outbound agent or admin message record in DB"""
         merged_meta = dict(outbound.metadata or {})
         if outbound.reply_to_external_message_id:
             merged_meta["reply_to_external_message_id"] = outbound.reply_to_external_message_id
@@ -243,13 +229,11 @@ class ConversationService:
         return msg
 
     @staticmethod
-    def update_outbound_delivery(
-        message_record: Message,
-        *,
-        delivery_status: str,
-        external_message_id: str | None = None,
-        metadata_updates: dict | None = None,
-    ) -> None:
+    def update_outbound_delivery(message_record: Message, *, delivery_status: str,
+                                external_message_id: str | None = None,
+                                metadata_updates: dict | None = None) -> None:
+        """Update delivery status and optional external_message_id of an outbound message record."""
+
         message_record.delivery_status = delivery_status
         if external_message_id:
             message_record.external_message_id = external_message_id
@@ -260,11 +244,9 @@ class ConversationService:
         db.session.commit()
 
     @staticmethod
-    def find_sent_outbound_reply(
-        *,
-        conversation_id: int,
-        reply_to_external_message_id: str | None,
-    ) -> Message | None:
+    def find_sent_outbound_reply(*, conversation_id: int, 
+                                reply_to_external_message_id: str | None) -> Message | None:
+        """Find the most recent outbound message that was sent in reply to a given inbound external_message_id."""
         if not reply_to_external_message_id:
             return None
         candidates = (
@@ -298,14 +280,9 @@ class ConversationService:
         return [m.content for m in recent if m.content]
 
     @staticmethod
-    def get_cross_channel_context(
-        *,
-        customer_id: int,
-        current_conversation_id: int,
-        max_conversations: int = 3,
-        max_messages_per_conv: int = 4,
-    ) -> list[str]:
-        """Retrieve concise read-only context snippets from the customer's OTHER channel threads."""
+    def get_cross_channel_context(*, customer_id: int, current_conversation_id: int,
+                            max_conversations: int = 3, max_messages_per_conv: int = 4) -> list[str]:
+        """retrieves summaries of customer conversations on other channels."""
         other_conversations = (
             Conversation.query
             .filter(

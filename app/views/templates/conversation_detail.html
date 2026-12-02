@@ -71,6 +71,7 @@
             </div>
 
             <form action="{{ url_for('admin.toggle_conversation_mode', conversation_id=conversation.id) }}" method="post" class="mode-toggle-group" aria-label="Responder mode toggle">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" name="mode" value="agent" class="mode-toggle-btn {% if mode == 'agent' %}active-agent{% endif %}">
                     🤖 Agent
                 </button>
@@ -134,6 +135,7 @@
     <div class="mode-banner mode-banner-admin">
         <span><strong>👤 Admin Mode Active:</strong> AI Agent auto-replies are paused for this conversation. New customer messages are saved here for you to answer.</span>
         <form action="{{ url_for('admin.toggle_conversation_mode', conversation_id=conversation.id) }}" method="post" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="mode" value="agent">
             <button type="submit" style="padding:5px 11px;border:1px solid #047857;background:white;color:#047857;border-radius:6px;cursor:pointer;font-weight:600;">Switch Back to Agent</button>
         </form>
@@ -142,6 +144,7 @@
     <div class="mode-banner mode-banner-agent">
         <span><strong>🤖 AI Agent Mode Active:</strong> The AI Agent automatically replies to incoming customer messages.</span>
         <form action="{{ url_for('admin.toggle_conversation_mode', conversation_id=conversation.id) }}" method="post" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="mode" value="admin">
             <button type="submit" style="padding:5px 11px;border:1px solid #1d4ed8;background:white;color:#1d4ed8;border-radius:6px;cursor:pointer;font-weight:600;">Take Over as Admin</button>
         </form>
@@ -200,6 +203,7 @@
             <strong style="font-size:14px;">Reply directly to customer via {{ conversation.channel }}</strong>
         </div>
         <form action="{{ url_for('admin.reply_to_conversation', conversation_id=conversation.id) }}" method="post" class="reply-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <textarea name="message" placeholder="Type your message to the customer..." required></textarea>
             <button type="submit" class="reply-submit">Send as Admin</button>
         </form>

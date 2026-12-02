@@ -7,6 +7,7 @@ class CustomerChannelIdentity(db.Model):
     """Associates an external messaging channel identity with an internal Customer."""
 
     __tablename__ = "customer_channel_identities"
+    
     __table_args__ = (
         db.UniqueConstraint(
             "channel",
@@ -17,18 +18,22 @@ class CustomerChannelIdentity(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
+
     customer_id = db.Column(
         db.Integer,
         db.ForeignKey("customers.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
+    
     channel = db.Column(db.String(32), nullable=False, index=True)
     channel_account_id = db.Column(db.String(128), nullable=False, default="")
     external_user_id = db.Column(db.String(255), nullable=False, index=True)
+
     display_name = db.Column(db.String(120), nullable=True)
     is_verified = db.Column(db.Boolean, nullable=False, default=False)
     identity_metadata = db.Column(db.JSON, nullable=False, default=dict)
+    
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

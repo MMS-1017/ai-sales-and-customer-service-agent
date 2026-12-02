@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import patch, MagicMock
-from app.controllers.whatsapp_controller import webhook_deduplicator
+from app.routes.whatsapp_routes import webhook_deduplicator
 
 
 @pytest.fixture(autouse=True)

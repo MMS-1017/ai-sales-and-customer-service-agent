@@ -4,23 +4,22 @@ import logging
 import mimetypes
 from typing import Any
 
-from flask import Request, current_app
+from flask import Request
 from pydantic import BaseModel, ConfigDict, Field
-import requests
 
 from app.channels.base import (
     ChannelAdapter,
     ChannelAuthError,
-    ChannelDeliveryError,
     ChannelDeliveryResult,
     ChannelValidationError,
     DownloadedMedia,
-    split_text_chunks,
+    bounded_http_get,
+    deliver_chunked_text,
 )
+from app.config import Config, get_config
 from app.schemas import (
     ChannelType,
     MediaType,
-    UnifiedAgentResponse,
     UnifiedAttachment,
     UnifiedIncomingMessage,
     UnifiedOutboundMessage,
@@ -76,7 +75,7 @@ class MessengerAdapter(ChannelAdapter):
     def verify_webhook(self, req: Request) -> None:
         raw_body = req.get_data()
         signature = req.headers.get("X-Hub-Signature-256")
-        require_secret = current_app.config.get("REQUIRE_WEBHOOK_SECRETS", False)
+        require_secret = get_config("REQUIRE_WEBHOOK_SECRETS", False)
         if not FacebookService.verify_signature(
             raw_body,
             signature,
@@ -89,7 +88,7 @@ class MessengerAdapter(ChannelAdapter):
         mode = req.args.get("hub.mode")
         token = req.args.get("hub.verify_token")
         challenge = req.args.get("hub.challenge") or ""
-        expected_token = current_app.config.get("FACEBOOK_VERIFY_TOKEN")
+        expected_token = get_config("FACEBOOK_VERIFY_TOKEN")
         if mode == "subscribe" and expected_token and token == expected_token:
             return challenge, 200
         return "Forbidden", 403
@@ -157,49 +156,27 @@ class MessengerAdapter(ChannelAdapter):
     ) -> DownloadedMedia:
         if not attachment.url:
             raise ValueError("Messenger attachment is missing download URL.")
-        res = requests.get(attachment.url, timeout=30)
-        res.raise_for_status()
-        raw_mime = res.headers.get("Content-Type", "")
-        mime_type = raw_mime.split(";", 1)[0].strip().lower()
+        max_mb = int(
+            get_config("MEDIA_MAX_IMAGE_MB", Config.MEDIA_MAX_IMAGE_MB)
+            if attachment.media_type == MediaType.IMAGE
+            else get_config("MEDIA_MAX_AUDIO_MB", Config.MEDIA_MAX_AUDIO_MB)
+        )
+        content, mime_type = bounded_http_get(
+            attachment.url,
+            timeout=30,
+            max_bytes=max_mb * 1024 * 1024,
+        )
         ext = _guess_extension_from_mime(mime_type, attachment.media_type)
         file_name = attachment.file_name or f"fb_{message.external_user_id}_{attachment.media_type.value}{ext}"
-        return DownloadedMedia(content=res.content, mime_type=mime_type, file_name=file_name)
+        return DownloadedMedia(content=content, mime_type=mime_type, file_name=file_name)
 
     def send_message(self, outbound: UnifiedOutboundMessage) -> ChannelDeliveryResult:
-        text_to_send = (outbound.text or "").strip()
-        if not text_to_send and outbound.attachments:
-            urls = [att.url for att in outbound.attachments if att.url]
-            text_to_send = "\n".join(urls) if urls else "[Media attachment]"
-
-        chunks = split_text_chunks(text_to_send, self.max_text_length)
-        if not chunks:
-            return ChannelDeliveryResult(success=True, chunks_sent=0, delivery_status="skipped")
-
-        last_response: dict[str, Any] = {}
-        try:
-            for chunk in chunks:
-                res = FacebookService.send_message(outbound.recipient_id, chunk)
-                if isinstance(res, dict):
-                    last_response = res
-        except requests.HTTPError as exc:
-            status = exc.response.status_code if exc.response is not None else None
-            retryable = status is None or status >= 500 or status == 429
-            raise ChannelDeliveryError(
-                f"Messenger Graph API error (status={status}): {exc}",
-                retryable=retryable,
-                status_code=status,
-            ) from exc
-        except requests.RequestException as exc:
-            raise ChannelDeliveryError(f"Messenger network error: {exc}", retryable=True) from exc
-        except Exception as exc:
-            raise ChannelDeliveryError(f"Messenger delivery error: {exc}", retryable=False) from exc
-
-        return ChannelDeliveryResult(
-            success=True,
-            external_message_id=last_response.get("message_id"),
-            chunks_sent=len(chunks),
-            delivery_status="sent",
-            metadata={"provider_response": last_response},
+        return deliver_chunked_text(
+            outbound,
+            max_length=self.max_text_length,
+            provider_label="Messenger",
+            send_chunk=lambda _idx, chunk: FacebookService.send_message(outbound.recipient_id, chunk),
+            extract_message_id=lambda resp: resp.get("message_id"),
         )
 
     def format_http_response(

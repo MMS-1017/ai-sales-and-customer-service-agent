@@ -1,32 +1,91 @@
 from decimal import Decimal, InvalidOperation
+import hmac
+import logging
+import secrets
+from urllib.parse import urlsplit
 
-from flask import Blueprint, current_app, jsonify, render_template, request, redirect, url_for
+from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 from sqlalchemy import or_
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.extensions import db
-from app.models import Conversation, Customer, KnowledgeDocument, Message, Order, Product
+from app.models import Conversation, Customer, KnowledgeDocument, Message, Order, OrderItem, Product
 from app.services import ChannelService, ConversationService, CustomerIdentityService, KnowledgeService
 from app.services.identity_service import CustomerNotFoundError, IdentityConflictError
 
+logger = logging.getLogger(__name__)
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+def generate_csrf_token() -> str:
+    """Return or initialize the per-session CSRF token for admin POST forms."""
+    token = session.get("_admin_csrf_token")
+    if not token:
+        token = secrets.token_hex(32)
+        session["_admin_csrf_token"] = token
+    return token
+
+
+def _parse_product_form(form) -> tuple[dict | None, tuple[str, int] | None]:
+    name = form.get("name", "").strip()
+    description = form.get("description", "").strip()
+    category = form.get("category", "").strip()
+    price = form.get("price", "").strip()
+    stock_quantity = form.get("stock_quantity", "").strip()
+
+    if not all([name, description, category, price, stock_quantity]):
+        return None, ("All fields are required.", 400)
+
+    try:
+        price_value = Decimal(price)
+        stock_value = int(stock_quantity)
+    except (InvalidOperation, ValueError):
+        return None, ("Price must be a valid number and stock must be a valid integer.", 400)
+
+    if price_value < 0:
+        return None, ("Price cannot be negative.", 400)
+
+    if stock_value < 0:
+        return None, ("Stock quantity cannot be negative.", 400)
+
+    return {
+        "name": name,
+        "description": description,
+        "category": category,
+        "price": price_value,
+        "stock_quantity": stock_value,
+    }, None
 
 
 @admin_bp.before_request
 def require_admin_auth():
-    if current_app.config.get("TESTING") and not current_app.config.get("ADMIN_AUTH_STRICT"):
-        return None
-    if not current_app.config.get("ADMIN_AUTH_ENABLED", True):
-        return None
-    auth = request.authorization
-    admin_user = current_app.config.get("ADMIN_USERNAME", "admin")
-    admin_pass = current_app.config.get("ADMIN_PASSWORD", "admin123")
-    if not auth or auth.username != admin_user or auth.password != admin_pass:
-        return (
-            "Unauthorized: Admin login required",
-            401,
-            {"WWW-Authenticate": 'Basic realm="Admin Access Required"'},
-        )
+    is_testing = current_app.config.get("TESTING", False)
+    auth_enabled = current_app.config.get("ADMIN_AUTH_ENABLED", True)
+
+    if auth_enabled and not (is_testing and not current_app.config.get("ADMIN_AUTH_STRICT")):
+        auth = request.authorization
+        admin_user = str(current_app.config.get("ADMIN_USERNAME", "admin"))
+        admin_pass = str(current_app.config.get("ADMIN_PASSWORD", "admin123"))
+        valid_user = bool(auth and auth.username is not None and hmac.compare_digest(
+            auth.username.encode("utf-8"), admin_user.encode("utf-8")
+        ))
+        valid_pass = bool(auth and auth.password is not None and hmac.compare_digest(
+            auth.password.encode("utf-8"), admin_pass.encode("utf-8")
+        ))
+        if not (valid_user and valid_pass):
+            return (
+                "Unauthorized: Admin login required",
+                401,
+                {"WWW-Authenticate": 'Basic realm="Admin Access Required"'},
+            )
+
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        csrf_required = auth_enabled and not (is_testing and not current_app.config.get("ADMIN_CSRF_STRICT"))
+        if csrf_required:
+            expected = session.get("_admin_csrf_token") or ""
+            submitted = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
+            if not expected or not hmac.compare_digest(str(submitted), str(expected)):
+                return "Forbidden: Invalid or missing CSRF token.", 403
 
 
 @admin_bp.get("/")
@@ -58,42 +117,17 @@ def products():
 
 @admin_bp.post("/products/create")
 def create_product():
-    name = request.form.get("name", "").strip()
-    description = request.form.get("description", "").strip()
-    category = request.form.get("category", "").strip()
-    price = request.form.get("price", "").strip()
-    stock_quantity = request.form.get("stock_quantity", "").strip()
-
-    if not all([name, description, category, price, stock_quantity]):
-        return "All fields are required.", 400
+    fields, err = _parse_product_form(request.form)
+    if err:
+        return err
 
     try:
-        price_value = Decimal(price)
-        stock_value = int(stock_quantity)
-    except (InvalidOperation, ValueError):
-        return "Price must be a valid number and stock must be a valid integer.", 400
-
-    if price_value < 0:
-        return "Price cannot be negative.", 400
-
-    if stock_value < 0:
-        return "Stock quantity cannot be negative.", 400
-
-    try:
-        product = Product(
-            name=name,
-            description=description,
-            category=category,
-            price=price_value,
-            stock_quantity=stock_value,
-            is_active=True,
-        )
-
+        product = Product(**fields, is_active=True)
         db.session.add(product)
         db.session.commit()
-
     except Exception:
         db.session.rollback()
+        logger.exception("Failed to create product")
         return "Failed to create product.", 400
 
     return redirect(url_for("admin.products"))
@@ -102,42 +136,23 @@ def create_product():
 @admin_bp.post("/products/<int:product_id>/edit")
 def edit_product(product_id):
     product = db.session.get(Product, product_id)
-
     if not product:
         return "Product not found.", 404
 
-    name = request.form.get("name", "").strip()
-    description = request.form.get("description", "").strip()
-    category = request.form.get("category", "").strip()
-    price = request.form.get("price", "").strip()
-    stock_quantity = request.form.get("stock_quantity", "").strip()
-
-    if not all([name, description, category, price, stock_quantity]):
-        return "All fields are required.", 400
+    fields, err = _parse_product_form(request.form)
+    if err:
+        return err
 
     try:
-        price_value = Decimal(price)
-        stock_value = int(stock_quantity)
-    except (InvalidOperation, ValueError):
-        return "Price must be a valid number and stock must be a valid integer.", 400
-
-    if price_value < 0:
-        return "Price cannot be negative.", 400
-
-    if stock_value < 0:
-        return "Stock quantity cannot be negative.", 400
-
-    try:
-        product.name = name
-        product.description = description
-        product.category = category
-        product.price = price_value
-        product.stock_quantity = stock_value
-
+        product.name = fields["name"]
+        product.description = fields["description"]
+        product.category = fields["category"]
+        product.price = fields["price"]
+        product.stock_quantity = fields["stock_quantity"]
         db.session.commit()
-
     except Exception:
         db.session.rollback()
+        logger.exception("Failed to update product id=%s", product_id)
         return "Failed to update product.", 400
 
     return redirect(url_for("admin.products"))
@@ -162,8 +177,12 @@ def deactivate_product(product_id):
 @admin_bp.get("/orders")
 def orders():
     orders = (
-        Order.query
+        Order.query.options(
+            joinedload(Order.customer),
+            selectinload(Order.items).joinedload(OrderItem.product),
+        )
         .order_by(Order.created_at.desc())
+        .limit(200)
         .all()
     )
 
@@ -171,7 +190,7 @@ def orders():
         "orders.html",
         orders=orders,
     )
-    
+
 # =========================
 # Customers
 # =========================
@@ -179,8 +198,13 @@ def orders():
 @admin_bp.get("/customers")
 def customers():
     customers = (
-        Customer.query
+        Customer.query.options(
+            selectinload(Customer.channel_identities),
+            selectinload(Customer.conversations),
+            selectinload(Customer.orders),
+        )
         .order_by(Customer.created_at.desc())
+        .limit(200)
         .all()
     )
 
@@ -328,7 +352,8 @@ def toggle_conversation_mode(conversation_id: int):
     ConversationService.set_response_mode(conv, next_mode)
 
     next_url = (request.form.get("next") or "").strip()
-    if next_url.startswith("/admin/conversations"):
+    parsed = urlsplit(next_url)
+    if not parsed.scheme and not parsed.netloc and parsed.path.startswith("/admin/conversations"):
         return redirect(next_url)
     return redirect(url_for("admin.conversation_detail", conversation_id=conv.id))
 
@@ -421,7 +446,7 @@ def knowledge():
 
 @admin_bp.post("/knowledge/create")
 def create_knowledge():
-    
+
     title = request.form.get("title", "")
     content = request.form.get("content", "")
     category = request.form.get("category", "")

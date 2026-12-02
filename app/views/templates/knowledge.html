@@ -152,6 +152,7 @@
             method="POST"
             action="{{ url_for('admin.create_knowledge') }}"
         >
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
             <input
                 type="text"
@@ -264,6 +265,7 @@
                 ) }}"
                 style="display:inline;"
             >
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
                 <button
                     type="submit"
@@ -293,6 +295,7 @@
                         document_id=document.id
                     ) }}"
                 >
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
                     <input
                         type="text"

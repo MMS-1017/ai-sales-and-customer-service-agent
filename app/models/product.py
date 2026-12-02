@@ -1,10 +1,17 @@
 from datetime import datetime, timezone
-
 from app.extensions import db
+from sqlalchemy import CheckConstraint
 
 
 class Product(db.Model):
     __tablename__ = "products"
+
+    __table_args__ = (
+            CheckConstraint(
+                "stock_quantity >= 0",
+                name="check_product_stock_nonnegative",
+            ),
+        )
 
     id = db.Column(db.Integer, primary_key=True)
 

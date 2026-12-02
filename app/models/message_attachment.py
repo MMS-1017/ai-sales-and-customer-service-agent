@@ -9,6 +9,7 @@ class MessageAttachment(db.Model):
     __tablename__ = "message_attachments"
 
     id = db.Column(db.Integer, primary_key=True)
+    
     message_id = db.Column(
         db.Integer,
         db.ForeignKey("messages.id", ondelete="CASCADE"),
@@ -21,9 +22,11 @@ class MessageAttachment(db.Model):
         nullable=True,
         index=True,
     )
+    
     media_type = db.Column(db.String(32), nullable=False)
     file_name = db.Column(db.String(255), nullable=True)
     mime_type = db.Column(db.String(100), nullable=True)
+
     external_url = db.Column(db.String(1000), nullable=True)
     extracted_text = db.Column(db.Text, nullable=True)
     metadata_json = db.Column(db.JSON, nullable=False, default=dict)

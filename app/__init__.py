@@ -1,33 +1,33 @@
-from flask import Flask, redirect
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from datetime import timezone as _utc
+import logging
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from app.routes import generate_csrf_token, register_routes
+
+from flask import Flask
 
 from app.config import Config
 from app.extensions import db
 from app.models import (
+    Conversation,
     Customer,
     CustomerChannelIdentity,
-    Conversation,
-    Message,
-    MessageAttachment,
-    Product,
-    Order,
-    OrderItem,
     KnowledgeDocument,
     MediaFile,
+    Message,
+    MessageAttachment,
+    Order,
+    OrderItem,
+    Product,
     ensure_schema_columns,
 )
 
 # Blueprints responsible for routes
-from app.controllers.chat_controller import chat_bp
-from app.controllers.admin_controller import admin_bp
-from app.controllers.facebook_controller import facebook_bp
-from app.controllers.whatsapp_controller import whatsapp_bp
-from app.controllers.media_controller import media_bp
-from app.channels.dispatcher import omnichannel_bp
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(test_config=None):
+    
     app = Flask(
         __name__,
         template_folder="views/templates",
@@ -35,51 +35,47 @@ def create_app(test_config=None):
     )
 
     app.config.from_object(Config)
-    app.config.setdefault("MAX_CONTENT_LENGTH", 30 * 1024 * 1024)
 
     if test_config:
         app.config.update(test_config)
 
-    app.register_blueprint(chat_bp)
-    app.register_blueprint(admin_bp)
-    app.register_blueprint(facebook_bp)
-    app.register_blueprint(whatsapp_bp)
-    app.register_blueprint(media_bp)
-    app.register_blueprint(omnichannel_bp)
+    if not app.config.get("TESTING"):
+        if app.config.get("SECRET_KEY") == "dev-secret-key":
+            logger.warning("FLASK_SECRET_KEY is using the default development secret.")
+        if app.config.get("ADMIN_AUTH_ENABLED", True) and app.config.get("ADMIN_PASSWORD") == "admin123":
+            logger.warning("ADMIN_PASSWORD is using the default password; change it in production.")
+
+    register_routes(app)
 
     # Connect to database through SQLAlchemy
     db.init_app(app)
-    
-    # specify time zone to display history
-    try:
-        _tz = ZoneInfo(app.config.get("DISPLAY_TIMEZONE", "UTC"))
-    except (ZoneInfoNotFoundError, KeyError):
-        _tz = ZoneInfo("UTC")
 
-    # Create and register a timezone function as a jinja filter to use it in HTML
+    # Specify time zone to display history
+    timezone_name = app.config.get("DISPLAY_TIMEZONE")
+
+    try:
+        timezone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, KeyError, TypeError, ValueError):
+        logger.warning("Invalid timezone: %s. Falling back to UTC.", timezone_name)
+        timezone = ZoneInfo("UTC")
+
+    # Create and register a timezone function as a Jinja filter
     def localtime_filter(dt, fmt="%Y-%m-%d %H:%M"):
         if dt is None:
             return ""
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=_utc.utc)
-        return dt.astimezone(_tz).strftime(fmt)
-    
+        return dt.astimezone(timezone).strftime(fmt)
+
     app.jinja_env.filters["localtime"] = localtime_filter
-    
-    # Create database tables if not existed
+    app.jinja_env.globals["csrf_token"] = generate_csrf_token
+
+    # Initialize database
     with app.app_context():
         try:
             db.create_all()
             ensure_schema_columns()
         except Exception as exc:
-            print(f"[WARNING] db.create_all() failed: {exc}")
-
-    @app.get("/")
-    def index():
-        return redirect("/chat")
-
-    @app.get("/health")
-    def health():
-        return {"status": "ok"}
+            logger.warning("db.create_all() failed: %s", exc)
 
     return app

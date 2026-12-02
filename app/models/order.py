@@ -1,10 +1,16 @@
 from datetime import datetime, timezone
-
 from app.extensions import db
+from sqlalchemy import CheckConstraint
 
 
 class Order(db.Model):
     __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint(
+            "total_price >= 0",
+            name="check_order_total_nonnegative",
+        ),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
 

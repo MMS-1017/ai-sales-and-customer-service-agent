@@ -60,7 +60,10 @@ class ChromaVectorStore:
 
 
     def search(self, query_embedding, top_k=3):
+        count = self.collection.count()
+        if count == 0:
+            return {"documents": [[]], "metadatas": [[]], "distances": [[]]}
         return self.collection.query(
             query_embeddings=[query_embedding],
-            n_results=top_k,
+            n_results=min(top_k, count),
         )

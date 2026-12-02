@@ -3,7 +3,7 @@ from __future__ import annotations
 import collections
 import logging
 import threading
-from typing import TYPE_CHECKING
+import time
 
 from app.agent import agent_graph
 from app.extensions import db
@@ -17,49 +17,53 @@ from app.services.conversation_service import ConversationService, DuplicateMess
 from app.services.identity_service import CustomerIdentityService, CustomerNotFoundError
 from app.services.media_service import MediaService
 from app.services.outbound_service import OutboundMessagingService
-
-if TYPE_CHECKING:
-    from app.channels import ChannelAdapter, ChannelRegistry
+from app.channels import ChannelAdapter, ChannelRegistry, get_channel_registry
 
 logger = logging.getLogger(__name__)
 
 
 class WebhookDeduplicator:
-    """Thread-safe bounded in-memory fast cache in front of DB external_message_id idempotency."""
+    """Thread-safe bounded LRU+TTL in-memory fast cache in front of DB idempotency."""
 
-    def __init__(self, maxsize: int = 2000):
+    def __init__(self, maxsize: int = 10000, ttl_seconds: float | None = 600.0):        
         self._maxsize = maxsize
-        self._seen: set[str] = set()
-        self._order: collections.deque[str] = collections.deque()
+        self._ttl_seconds = ttl_seconds
+        self._entries: collections.OrderedDict[str, float] = collections.OrderedDict()
         self._lock = threading.Lock()
+
+    def _evict_expired(self, now: float) -> None:
+        if self._ttl_seconds is None or self._ttl_seconds <= 0:
+            return
+        cutoff = now - self._ttl_seconds
+        while self._entries:
+            oldest_key, ts = next(iter(self._entries.items()))
+            if ts > cutoff:
+                break
+            self._entries.popitem(last=False)
 
     def is_duplicate(self, message_id: str | None) -> bool:
         if not message_id:
             return False
+        now = time.monotonic()
         with self._lock:
-            if message_id in self._seen:
+            self._evict_expired(now)
+            if message_id in self._entries:
+                self._entries.move_to_end(message_id)
                 return True
-            self._seen.add(message_id)
-            self._order.append(message_id)
-            if len(self._order) > self._maxsize:
-                oldest = self._order.popleft()
-                self._seen.discard(oldest)
+            self._entries[message_id] = now
+            while len(self._entries) > self._maxsize:
+                self._entries.popitem(last=False)
             return False
 
     def remove(self, message_id: str | None) -> None:
         if not message_id:
             return
         with self._lock:
-            self._seen.discard(message_id)
-            try:
-                self._order.remove(message_id)
-            except ValueError:
-                pass
+            self._entries.pop(message_id, None)
 
     def clear(self) -> None:
         with self._lock:
-            self._seen.clear()
-            self._order.clear()
+            self._entries.clear()
 
 
 class ChannelService:
@@ -72,16 +76,19 @@ class ChannelService:
         return customer
 
     @classmethod
-    def process_message(
-        cls,
-        incoming: UnifiedIncomingMessage,
-        *,
-        adapter: ChannelAdapter | None = None,
-        registry: ChannelRegistry | None = None,
-        deliver_outbound: bool = True,
-    ) -> UnifiedAgentResponse:
-        """Execute the unified omnichannel pipeline without channel-specific branching."""
-        from app.channels import get_channel_registry
+    def process_message(cls, incoming: UnifiedIncomingMessage, *,
+                        adapter: ChannelAdapter | None = None,
+                        registry: ChannelRegistry | None = None,
+                        deliver_outbound: bool = True) -> UnifiedAgentResponse:
+        """Execute the unified omnichannel pipeline without channel-specific branching.
+            Steps:
+            - Verify that the message is not a duplicate.
+            - Identify the customer.
+            - Upload and process images and audio.
+            - Create or retrieve the conversation.
+            - Save the customer's message to the database.
+            - Run the AI ​​agent.
+            - Save and send the AI's response to the customer."""
 
         resolved_registry = registry or get_channel_registry()
         resolved_adapter = adapter or resolved_registry.get(incoming.channel)
@@ -300,14 +307,9 @@ class ChannelService:
         )
 
     @classmethod
-    def send_admin_reply(
-        cls,
-        conversation,
-        text: str,
-        *,
-        registry: ChannelRegistry | None = None,
-    ):
+    def send_admin_reply(cls, conversation, text: str, *, registry: ChannelRegistry | None = None):
         """Send a manual admin message to a customer through the conversation's channel adapter."""
+        
         cleaned = (text or "").strip()
         if not cleaned:
             raise ValueError("Reply message cannot be empty.")

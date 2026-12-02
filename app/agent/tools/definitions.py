@@ -1,38 +1,16 @@
-from pydantic import BaseModel, Field
 from langchain_core.tools import StructuredTool
+from app.services import OrderService, ProductService
 
-from app.services import ProductService, OrderService
-
-
-class ProductDetailsInput(BaseModel):
-    product_id: int
-
-
-class AvailabilityInput(BaseModel):
-    product_id: int
-    quantity: int = Field(default=1, gt=0)
-
-
-class CreateOrderInput(BaseModel):
-    customer_id: int
-    product_id: int
-    quantity: int = Field(gt=0)
-
-
-class BestSellersInput(BaseModel):
-    category: str | None = Field(
-        default=None,
-        description="Optional product category to filter by (e.g. 'headphones', 'laptops').",
-    )
-    limit: int = Field(
-        default=5,
-        gt=0,
-        le=20,
-        description="Maximum number of results to return.",
-    )
+from app.agent.tools.schemas import (
+    AvailabilityInput,
+    BestSellersInput,
+    CreateOrderInput,
+    ProductDetailsInput,
+)
 
 
 def get_product_details(product_id: int):
+    """Fetch current product details by ID from the catalog."""
     product = ProductService.get_product(product_id)
 
     if not product:
@@ -55,6 +33,7 @@ def get_product_details(product_id: int):
 
 
 def check_product_availability(product_id: int, quantity: int):
+    """Check whether the requested quantity of a product is in stock."""
     return ProductService.check_availability(
         product_id=product_id,
         quantity=quantity,
@@ -62,14 +41,16 @@ def check_product_availability(product_id: int, quantity: int):
 
 
 def create_order(customer_id: int, product_id: int, quantity: int):
+    """Create a customer order in the backend order service."""
     return OrderService.create_order(
         customer_id=customer_id,
         product_id=product_id,
-        quantity=quantity
+        quantity=quantity,
     )
 
 
 def get_best_sellers(category: str | None = None, limit: int = 5):
+    """Fetch best-selling products optionally filtered by category."""
     results = ProductService.get_best_sellers(category=category, limit=limit)
 
     if not results:

@@ -118,6 +118,7 @@
                 </td>
                 <td>
                     <form action="{{ url_for('admin.toggle_conversation_mode', conversation_id=conv.id) }}" method="post" style="margin:0;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
                         <button type="submit" class="mode-btn mode-{{ mode }}" title="Click to switch between AI Agent and Admin">
                             {{ '👤 Admin' if mode == 'admin' else '🤖 Agent' }}

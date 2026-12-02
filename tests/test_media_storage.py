@@ -1,5 +1,6 @@
 import io
 import os
+from pathlib import Path
 import shutil
 import tempfile
 import pytest
@@ -52,9 +53,9 @@ def test_save_image_locally_as_bytes(app_with_media_storage):
         assert record.media_type == "image"
         assert record.mime_type == "image/png"
 
-        # 1. Verify file exists on local filesystem
+        # 1. Verify file exists on local filesystem inside temp_dir
         assert os.path.exists(record.file_path)
-        assert temp_dir in record.file_path
+        assert Path(record.file_path).resolve().is_relative_to(Path(temp_dir).resolve())
 
         # 2. Verify bytes on local disk match original uploaded bytes exactly
         with open(record.file_path, "rb") as f:

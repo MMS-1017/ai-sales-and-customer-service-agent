@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-
 from app.extensions import db
 
 
@@ -33,15 +32,20 @@ class Message(db.Model):
         nullable=False,
         index=True,
     )
+    
     channel = db.Column(db.String(32), nullable=False, index=True)
     channel_account_id = db.Column(db.String(128), nullable=False, default="")
+    
     direction = db.Column(db.String(16), nullable=False)  # inbound | outbound
     role = db.Column(db.String(16), nullable=False)  # customer | assistant | system
     external_message_id = db.Column(db.String(255), nullable=True, index=True)
+
     message_type = db.Column(db.String(32), nullable=False, default="text")
     content = db.Column(db.Text, nullable=False, default="")
     delivery_status = db.Column(db.String(32), nullable=False, default="received")
+    
     provider_timestamp = db.Column(db.DateTime(timezone=True), nullable=True)
+    
     metadata_json = db.Column(db.JSON, nullable=False, default=dict)
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -51,7 +55,11 @@ class Message(db.Model):
     )
 
     conversation = db.relationship("Conversation", back_populates="messages")
-    customer = db.relationship("Customer", backref=db.backref("messages", lazy=True))
+    customer = db.relationship(
+        "Customer", 
+        backref=db.backref("messages", lazy=True)
+    )
+    
     attachments = db.relationship(
         "MessageAttachment",
         back_populates="message",

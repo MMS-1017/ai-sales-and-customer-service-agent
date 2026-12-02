@@ -10,6 +10,10 @@ class KnowledgeIngestionService:
         chunk_size: int = 700,
         chunk_overlap: int = 100,
     ):
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive.")
+        if chunk_overlap < 0 or chunk_overlap >= chunk_size:
+            raise ValueError("chunk_overlap must be >= 0 and less than chunk_size.")
         self.embedding_service = embedding_service
         self.vector_store = vector_store
         self.chunk_size = chunk_size
@@ -17,7 +21,6 @@ class KnowledgeIngestionService:
 
     def _chunk_text(self, text: str) -> list[str]:
         text = text.strip()
-
         if not text:
             return []
 
@@ -27,16 +30,20 @@ class KnowledgeIngestionService:
 
         while start < text_length:
             end = min(start + self.chunk_size, text_length)
+            if end < text_length:
+                # Prefer splitting on a word boundary in the second half of the chunk
+                split_at = text.rfind(" ", start + self.chunk_size // 2, end)
+                if split_at > start:
+                    end = split_at
 
             chunk = text[start:end].strip()
-
             if chunk:
                 chunks.append(chunk)
 
             if end >= text_length:
                 break
 
-            start = end - self.chunk_overlap
+            start = max(start + 1, end - self.chunk_overlap)
 
         return chunks
 

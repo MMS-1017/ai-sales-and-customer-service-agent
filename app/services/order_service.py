@@ -1,13 +1,16 @@
-from decimal import Decimal
+import logging
+
 from app.extensions import db
 from app.models import Customer, Order, OrderItem, Product
+
+logger = logging.getLogger(__name__)
 
 
 class OrderService:
 
     @staticmethod
     def create_order(customer_id: int, product_id: int, quantity: int):
-        
+
         if quantity <= 0:
             return {
                 "success": False,
@@ -34,10 +37,7 @@ class OrderService:
         if product.stock_quantity < quantity:
             return {
                 "success": False,
-                "error": (
-                    f"Insufficient stock. "
-                    f"Only {product.stock_quantity} units are available."
-                ),
+                "error": "Insufficient stock for the requested quantity.",
             }
 
         total_price = product.price * quantity
@@ -77,6 +77,7 @@ class OrderService:
 
         except Exception:
             db.session.rollback()
+            logger.exception("Order creation failed for customer=%s product=%s", customer_id, product_id)
 
             return {
                 "success": False,

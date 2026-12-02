@@ -1,10 +1,37 @@
 import io
 import os
+
 from flask import Blueprint, jsonify, request, send_file
+from sqlalchemy.orm import defer
+
 from app.models import MediaFile
 from app.services.media_service import MediaService
 
 media_bp = Blueprint("media", __name__, url_prefix="/api/media")
+
+
+def _serialize_media_record(media: MediaFile) -> dict:
+    exists_locally = bool(media.file_path and os.path.exists(media.file_path))
+    if exists_locally:
+        size_bytes = os.path.getsize(media.file_path)
+    else:
+        size_bytes = len(media.content) if media.content else 0
+
+    return {
+        "id": media.id,
+        "file_name": media.file_name,
+        "extension": media.extension,
+        "media_type": media.media_type,
+        "mime_type": media.mime_type,
+        "exists_locally": exists_locally,
+        "size_bytes": size_bytes,
+        "source": media.source,
+        "customer_id": media.customer_id,
+        "created_at": media.created_at.isoformat() if media.created_at else None,
+        "url": f"/api/media/{media.id}",
+        "raw_url": f"/api/media/{media.id}/raw",
+        "download_url": f"/api/media/{media.id}?download=1",
+    }
 
 
 @media_bp.get("/<int:media_id>")
@@ -46,65 +73,27 @@ def get_media_raw_bytes(media_id: int):
 
 @media_bp.get("/<int:media_id>/info")
 def get_media_info(media_id: int):
-    media = MediaService.get_by_id(media_id)
+    """Return metadata for a single stored media record."""
+    media = MediaFile.query.options(defer(MediaFile.content)).filter_by(id=media_id).first()
     if not media:
         return jsonify({"success": False, "error": "Media file not found."}), 404
 
-    exists_locally = bool(media.file_path and os.path.exists(media.file_path))
-    size_bytes = os.path.getsize(media.file_path) if exists_locally else (len(media.content) if media.content else 0)
-
-    return jsonify({
-        "success": True,
-        "media": {
-            "id": media.id,
-            "file_name": media.file_name,
-            "extension": media.extension,
-            "media_type": media.media_type,
-            "mime_type": media.mime_type,
-            "file_path": media.file_path,
-            "exists_locally": exists_locally,
-            "size_bytes": size_bytes,
-            "source": media.source,
-            "customer_id": media.customer_id,
-            "created_at": media.created_at.isoformat() if media.created_at else None,
-            "url": f"/api/media/{media.id}",
-            "raw_url": f"/api/media/{media.id}/raw",
-            "download_url": f"/api/media/{media.id}?download=1",
-        }
-    })
+    return jsonify({"success": True, "media": _serialize_media_record(media)})
 
 
 @media_bp.get("")
 def list_media():
+    """List recent media records, optionally filtered by customer_id."""
     customer_id = request.args.get("customer_id")
+    query = MediaFile.query.options(defer(MediaFile.content))
     if customer_id:
         try:
             cid = int(customer_id)
         except ValueError:
             return jsonify({"success": False, "error": "Invalid customer_id parameter."}), 400
-        records = MediaService.list_by_customer(cid)
+        records = query.filter_by(customer_id=cid).order_by(MediaFile.created_at.desc()).limit(50).all()
     else:
-        records = MediaFile.query.order_by(MediaFile.created_at.desc()).limit(50).all()
+        records = query.order_by(MediaFile.created_at.desc()).limit(50).all()
 
-    items = []
-    for m in records:
-        exists_locally = bool(m.file_path and os.path.exists(m.file_path))
-        size_bytes = os.path.getsize(m.file_path) if exists_locally else (len(m.content) if m.content else 0)
-        items.append({
-            "id": m.id,
-            "file_name": m.file_name,
-            "extension": m.extension,
-            "media_type": m.media_type,
-            "mime_type": m.mime_type,
-            "file_path": m.file_path,
-            "exists_locally": exists_locally,
-            "size_bytes": size_bytes,
-            "source": m.source,
-            "customer_id": m.customer_id,
-            "created_at": m.created_at.isoformat() if m.created_at else None,
-            "url": f"/api/media/{m.id}",
-            "raw_url": f"/api/media/{m.id}/raw",
-            "download_url": f"/api/media/{m.id}?download=1",
-        })
-
+    items = [_serialize_media_record(m) for m in records]
     return jsonify({"success": True, "count": len(items), "media": items})

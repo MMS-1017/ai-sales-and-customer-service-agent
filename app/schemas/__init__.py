@@ -1,4 +1,5 @@
 from app.schemas.channel_message import (
+    STOCK_SENSITIVE_FIELDS,
     ChannelType,
     MediaType,
     MessageType,
@@ -9,12 +10,14 @@ from app.schemas.channel_message import (
     UnifiedOutboundMessage,
     normalize_channel_name,
     normalize_timestamp,
+    sanitize_tool_result,
 )
 
 __all__ = [
     "ChannelType",
     "MediaType",
     "MessageType",
+    "STOCK_SENSITIVE_FIELDS",
     "UnifiedAttachment",
     "UnifiedIncomingMessage",
     "UnifiedOutboundMessage",
@@ -22,4 +25,5 @@ __all__ = [
     "UnifiedAgentResponse",
     "normalize_channel_name",
     "normalize_timestamp",
+    "sanitize_tool_result",
 ]

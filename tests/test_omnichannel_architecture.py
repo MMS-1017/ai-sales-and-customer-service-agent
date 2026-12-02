@@ -25,8 +25,8 @@ from app.channels import (
     split_text_chunks,
 )
 from app.channels.dispatcher import handle_channel_request
-from app.controllers.facebook_controller import webhook_deduplicator as fb_dedup
-from app.controllers.whatsapp_controller import webhook_deduplicator as wa_dedup
+from app.routes.facebook_routes import webhook_deduplicator as fb_dedup
+from app.routes.whatsapp_routes import webhook_deduplicator as wa_dedup
 from app.extensions import db
 from app.models import (
     Conversation,

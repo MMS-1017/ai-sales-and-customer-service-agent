@@ -16,8 +16,10 @@ from app.models.media_file import MediaFile
 def ensure_schema_columns() -> None:
     """Idempotently add missing columns to pre-existing tables without Alembic."""
     inspector = sa.inspect(db.engine)
+    
     if "conversations" in inspector.get_table_names():
         columns = {col["name"] for col in inspector.get_columns("conversations")}
+        
         if "response_mode" not in columns:
             db.session.execute(
                 sa.text(
